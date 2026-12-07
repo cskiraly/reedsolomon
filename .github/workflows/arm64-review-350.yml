@@ -1,0 +1,59 @@
+name: arm64 review run for #350
+
+# Runs the tests and benchmarks that answer the review of klauspost/reedsolomon#350 on a Linux
+# arm64 runner, against master and the pushed head. Only on this branch, and by hand.
+on:
+  push:
+    branches: [ ci-arm64-review-350 ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: '1.25.0'
+        cache: false
+
+    - name: Build the test binaries
+      env:
+        NEW: c27dfb650591f71d9a4e9fc9d6f7170f1a3d2eda
+        OLD: f4685bec6fb0432067b84f5c670e1feb27968e6f
+        MASTER: 239839a2a4dab470634e1e4f0ddde3213619aced
+      run: |
+        set -eux
+        # The code is the new head's: this branch adds only the files under .github.
+        test "$(git rev-parse HEAD^)" = "$NEW"
+        git diff --quiet "$NEW" HEAD -- . ':!.github'
+        mkdir -p bin
+        CGO_ENABLED=0 go test -c -o bin/rs-new.test .
+        CGO_ENABLED=0 go test -c -tags nounsafe -o bin/rs-new-nounsafe.test .
+        CGO_ENABLED=0 go test -c -tags noasm -o bin/rs-new-noasm.test .
+        CGO_ENABLED=1 go test -c -race -o bin/rs-new-race.test .
+        git fetch --no-tags https://github.com/klauspost/reedsolomon.git "$MASTER"
+        git worktree add --detach ../rs-master "$MASTER"
+        git worktree add --detach ../rs-old "$OLD"
+        (cd ../rs-master && CGO_ENABLED=0 go test -c -o "$GITHUB_WORKSPACE/bin/rs-master.test" .)
+        (cd ../rs-old && CGO_ENABLED=0 go test -c -o "$GITHUB_WORKSPACE/bin/rs-old.test" .)
+        printf 'new %s\nold %s\nmaster %s\n' "$NEW" "$OLD" "$MASTER" > bin/commits.txt
+
+    - name: Run the review steps
+      run: bash .github/arm64-review-350/run.sh
+
+    - name: Keep the outputs
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: arm64-review-out
+        path: out/
